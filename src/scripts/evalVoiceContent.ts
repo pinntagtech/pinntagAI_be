@@ -40,6 +40,7 @@ type Expect = {
   isFree?: boolean | null;
   participationCost?: string | null;
   bookingUrl?: string | null;
+  descriptionExcludes?: string; // a value that belongs in its own field, not in the copy
   outlets?: string[];
   schedule?: null | { fixed?: string[][]; recurring?: { startDate: string; endDate: string | null; weekDays: string[][] } };
 };
@@ -131,7 +132,12 @@ function score(c: Case, status: number, body: any): Check[] {
     detail: `${title.length} chars`,
   });
   const desc: string = d.description ?? "";
-  checks.push({ field: "description", pass: desc.length >= 50 && desc.length <= 1000, detail: `${desc.length} chars` });
+  const leaked = e.descriptionExcludes ? new RegExp(`\\b${e.descriptionExcludes}\\b`).test(desc) : false;
+  checks.push({
+    field: "description",
+    pass: desc.length >= 50 && desc.length <= 1000 && !leaked,
+    detail: leaked ? `contains ${e.descriptionExcludes}: ${desc}` : `${desc.length} chars`,
+  });
   return checks;
 }
 

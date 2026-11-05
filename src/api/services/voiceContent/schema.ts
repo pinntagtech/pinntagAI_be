@@ -129,7 +129,7 @@ export const CONTENT_TYPE_FIELDS: Record<ContentType, ContentTypeFields> = {
   business_event: {
     json: () => ({
       isFree: { type: ["boolean", "null"] },
-      participationCost: strOrNull('Ticket price as a number, e.g. "25"'),
+      participationCost: strOrNull('Ticket price or minimum cost as a number, e.g. "25"'),
       bookingUrl: strOrNull("Full http(s) URL that appears in the text"),
     }),
     zod: () => ({

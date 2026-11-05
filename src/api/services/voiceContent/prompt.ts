@@ -15,7 +15,7 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ContentType, VoiceContentRequest, WEEKDAYS } from "./request.js";
 
-export const PROMPT_VERSION = "voice-content@2026-10-23.1";
+export const PROMPT_VERSION = "voice-content@2026-11-05.1";
 
 const LABELS: Record<ContentType, string> = {
   offer: "offer (a deal or discount)",
@@ -31,8 +31,9 @@ const TYPE_RULES: Record<ContentType, (req: VoiceContentRequest) => string[]> = 
     "An event described when an offer was asked for is not_relevant, unless it includes a deal that can be read as an offer.",
   ],
   business_event: () => [
-    "isFree: true when the event is said to be free (\"gratis\", \"no cover\"), false when a price is said, else null.",
-    'participationCost: the ticket or entry price as a number string ("25"), else null.',
+    "isFree: true when the event is said to be free (\"gratis\", \"no cover\"), false when a price or minimum cost is said, else null.",
+    'participationCost: the money a guest must pay or spend to attend, as a number string ("25"), else null. This covers a ticket or entry price, a cover charge, and a minimum value, minimum cost or minimum spend ("valor mínimo", "costo mínimo", "consumo mínimo").',
+    "A minimum value, cost or spend goes in participationCost only. Leave it out of title, description and terms.",
     "bookingUrl: only a full http:// or https:// link that appears in the text, else null.",
     "An offer described when an event was asked for is not_relevant, unless it can be read as an event.",
   ],
