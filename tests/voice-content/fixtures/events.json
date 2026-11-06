@@ -30,6 +30,66 @@
       "request": { "contentType": "business_event", "locale": "es-US", "text": "cata de cervezas este domingo y lunes de 5 a 7 de la tarde boletos a 15 dólares" },
       "expect": { "language": "es", "isFree": false, "participationCost": "15", "outlets": ["Downtown", "Midtown"],
         "schedule": { "fixed": [["2026-10-25", "17:00", "19:00"], ["2026-10-26", "17:00", "19:00"]] } }
+    },
+    {
+      "id": "en-event-minimum-value",
+      "request": { "contentType": "business_event", "text": "trivia night this saturday from 7 to 9 pm at downtown the minimum value for this event is 20 dollars" },
+      "expect": {
+        "language": "en",
+        "isFree": false,
+        "participationCost": "20",
+        "descriptionExcludes": "20",
+        "outlets": ["Downtown"],
+        "schedule": { "fixed": [["2026-10-24", "19:00", "21:00"]] }
+      }
+    },
+    {
+      "id": "en-event-minimum-spend",
+      "request": { "contentType": "business_event", "text": "live music this saturday from 8 to 11 pm at midtown there is a minimum spend of 15 dollars per person" },
+      "expect": {
+        "language": "en",
+        "isFree": false,
+        "participationCost": "15",
+        "descriptionExcludes": "15",
+        "outlets": ["Midtown"],
+        "schedule": { "fixed": [["2026-10-24", "20:00", "23:00"]] }
+      }
+    },
+    {
+      "id": "en-event-minimum-cost",
+      "request": { "contentType": "business_event", "text": "karaoke night this sunday from 6 to 9 pm at downtown minimum cost is 30 dollars" },
+      "expect": {
+        "language": "en",
+        "isFree": false,
+        "participationCost": "30",
+        "descriptionExcludes": "30",
+        "outlets": ["Downtown"],
+        "schedule": { "fixed": [["2026-10-25", "18:00", "21:00"]] }
+      }
+    },
+    {
+      "id": "es-event-minimum-value",
+      "request": { "contentType": "business_event", "text": "noche de trivia este sabado de 7 a 9 de la noche en downtown el valor minimo para este evento es de 20 dolares" },
+      "expect": {
+        "language": "es",
+        "isFree": false,
+        "participationCost": "20",
+        "descriptionExcludes": "20",
+        "outlets": ["Downtown"],
+        "schedule": { "fixed": [["2026-10-24", "19:00", "21:00"]] }
+      }
+    },
+    {
+      "id": "es-event-consumo-minimo",
+      "request": { "contentType": "business_event", "text": "musica en vivo este sabado de 8 a 11 de la noche en midtown consumo minimo de 15 dolares por persona" },
+      "expect": {
+        "language": "es",
+        "isFree": false,
+        "participationCost": "15",
+        "descriptionExcludes": "15",
+        "outlets": ["Midtown"],
+        "schedule": { "fixed": [["2026-10-24", "20:00", "23:00"]] }
+      }
     }
   ]
 }

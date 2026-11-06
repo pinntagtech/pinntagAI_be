@@ -7,7 +7,7 @@ import { APIError, APIUserAbortError } from "openai";
 import { VoiceContentRequestSchema } from "../../src/api/services/voiceContent/request.js";
 import { buildJsonSchema, buildZodSchema, JsonSchema } from "../../src/api/services/voiceContent/schema.js";
 import { buildCalendar, buildMessages, PROMPT_VERSION } from "../../src/api/services/voiceContent/prompt.js";
-import { missingFields, normalizeDraft } from "../../src/api/services/voiceContent/draft.js";
+import { extractMinimumCost, missingFields, normalizeDraft } from "../../src/api/services/voiceContent/draft.js";
 import { VoiceContentError } from "../../src/api/services/voiceContent/errors.js";
 import { CallModel, generateDraft } from "../../src/api/services/voiceContent/voiceContent.service.js";
 import { completion, DOWNTOWN, makeRequest, MIDTOWN, offerOutput } from "./helpers.js";
@@ -38,6 +38,35 @@ describe("request validation", () => {
     }
   });
 
+  it("never rejects a request over missing or long context text", () => {
+    const base = makeRequest();
+    const [outlet] = base.outlets;
+    const { name: _name, ...unnamed } = outlet;
+    const { name: _business, ...business } = base.business;
+    const cases: Record<string, unknown>[] = [
+      { outlets: [unnamed] },
+      { outlets: [{ ...outlet, name: null }] },
+      { outlets: [{ ...outlet, address: null, city: null }] },
+      { outlets: [{ ...outlet, address: "x".repeat(600) }] },
+      { business },
+      { business: { ...business, name: null, industry: null } },
+    ];
+    for (const c of cases) {
+      const r = VoiceContentRequestSchema.safeParse({ ...base, ...c });
+      assert.equal(r.success, true, JSON.stringify(c).slice(0, 80));
+      assert.ok(r.success && r.data.outlets[0].address.length <= 500);
+    }
+  });
+
+  it("gives the model the address when an outlet has no name", () => {
+    const base = makeRequest();
+    const { name: _name, ...unnamed } = base.outlets[0];
+    const req = VoiceContentRequestSchema.parse({ ...base, outlets: [unnamed] });
+    const context = String(buildMessages(req)[1].content);
+    assert.match(context, /\(no name\), 12 Peachtree St/);
+    assert.doesNotMatch(context, /undefined|null/);
+  });
+
   it("trims text and defaults optional lists", () => {
     const { allowedDiscountTypes, maxTags, ...rest } = makeRequest({ text: "  two for one tacos  " });
     const req = VoiceContentRequestSchema.parse(rest);
@@ -48,6 +77,131 @@ describe("request validation", () => {
 });
 
 // ── Schema builder ───────────────────────────────────────────────────────────
+
+describe("event minimum cost", () => {
+  const req = makeRequest({ contentType: "business_event" });
+
+  it("tells the model a minimum value belongs in participationCost", () => {
+    const system = buildMessages(req)[0].content as string;
+    for (const phrase of ["minimum value", "minimum cost", "minimum spend", "valor mínimo", "consumo mínimo"]) {
+      assert.match(system, new RegExp(`participationCost:.*${phrase}`));
+    }
+    assert.match(system, /goes in participationCost only/);
+    assert.match(props(draftOf(buildJsonSchema(req))).participationCost.description, /minimum cost/);
+  });
+
+  it("keeps the amount in the field", () => {
+    const d = normalizeDraft({ isFree: false, participationCost: "$20" }, req);
+    assert.equal(d.participationCost, "20");
+    assert.equal(missingFields(d, req).includes("participationCost"), false);
+  });
+
+  it("does not change offers", () => {
+    const system = buildMessages(makeRequest())[0].content as string;
+    assert.doesNotMatch(system, /participationCost/);
+  });
+
+  it("reads the minimum from the text", () => {
+    const cases: Array<[string, string]> = [
+      ["The minimum value for this event is 20 dollars", "20"],
+      ["trivia night saturday the minimum value for this event is $20", "20"],
+      ["minimum spend of 15 dollars per person", "15"],
+      ["minimum cost is 30", "30"],
+      ["$25 minimum at the door", "25"],
+      ["there's a 20 dollar minimum", "20"],
+      ["minimum purchase $12.50", "12.5"],
+      ["minimum order of $1,000", "1000"],
+      ["el valor mínimo para este evento es de 20 dólares", "20"],
+      ["consumo minimo de 15 dolares por persona", "15"],
+      ["costo mínimo 30", "30"],
+    ];
+    for (const [text, amount] of cases) assert.equal(extractMinimumCost(text), amount, text);
+  });
+
+  it("ignores minimums that are not money", () => {
+    for (const text of [
+      "live jazz saturday from 8 to 11 tickets are 25 dollars",
+      "minimum age is 21",
+      "minimum of 4 guests",
+      "minimum age 21 entry is $5",
+      "edad mínima 18 años",
+      "doors open at 20 past 7",
+    ]) {
+      assert.equal(extractMinimumCost(text), null, text);
+    }
+  });
+
+  const modelDraft = {
+    title: "Trivia Night",
+    description: "Join us for trivia night this Saturday at Downtown. The minimum value for this event is $20.",
+    terms: "Minimum $20 per person",
+    isFree: null,
+    participationCost: null,
+    bookingUrl: null,
+  };
+  const spoken = makeRequest({
+    contentType: "business_event",
+    text: "trivia night this saturday at downtown the minimum value for this event is 20 dollars",
+  });
+
+  it("moves the amount from the copy to the field when the model misses it", () => {
+    const d = normalizeDraft(modelDraft, spoken);
+    assert.equal(d.participationCost, "20");
+    assert.equal(d.isFree, false);
+    assert.equal(d.description, "Join us for trivia night this Saturday at Downtown.");
+    assert.equal(d.terms, null);
+    assert.equal(missingFields(d, spoken).includes("participationCost"), false);
+  });
+
+  it("keeps the amount when the model calls the event free", () => {
+    const d = normalizeDraft({ ...modelDraft, isFree: true }, spoken);
+    assert.equal(d.participationCost, "20");
+    assert.equal(d.isFree, false);
+  });
+
+  it("prefers a ticket price the model found and keeps the minimum in the copy", () => {
+    const req = makeRequest({ contentType: "business_event", text: "tickets are 25 dollars with a 10 dollar minimum at the bar" });
+    const description = "Tickets are $25. There is a $10 minimum at the bar.";
+    const d = normalizeDraft({ ...modelDraft, description, terms: null, participationCost: "25", isFree: false }, req);
+    assert.equal(d.participationCost, "25");
+    assert.equal(d.description, description);
+  });
+
+  it("leaves other money and times in the copy", () => {
+    const description = "Doors open at 8:20 on October 20. The minimum value is 20 dollars. Parking is $120.";
+    const d = normalizeDraft({ ...modelDraft, description, terms: null }, spoken);
+    assert.equal(d.description, "Doors open at 8:20 on October 20. Parking is $120.");
+  });
+
+  it("handles decimal amounts in the copy", () => {
+    const req = makeRequest({ contentType: "business_event", text: "minimum purchase $12.50 at the wine tasting" });
+    const description = "Enjoy our wine tasting. The minimum purchase is $12.50. Bottles start at $125.";
+    const d = normalizeDraft({ ...modelDraft, description, terms: null }, req);
+    assert.equal(d.participationCost, "12.5");
+    assert.equal(d.description, "Enjoy our wine tasting. Bottles start at $125.");
+  });
+
+  it("handles the sentence spoken on its own", () => {
+    const req = makeRequest({ contentType: "business_event", text: "The minimum value for this event is 20 dollars" });
+    const d = normalizeDraft({ ...modelDraft, description: "The minimum value for this event is 20 dollars.", terms: null }, req);
+    assert.equal(d.participationCost, "20");
+    assert.equal(d.description, null);
+    assert.ok(missingFields(d, req).includes("description"));
+  });
+
+  it("does not touch offers or events without a minimum", () => {
+    const offerReq = makeRequest({ text: "20 dollars off with a minimum spend of 50 dollars" });
+    const offer = normalizeDraft(offerOutput({ discountType: "$ Off", discountValue: "20" }).draft, offerReq);
+    assert.equal(offer.participationCost, null);
+    assert.equal(offer.isFree, null);
+
+    const free = makeRequest({ contentType: "business_event", text: "free jazz night saturday at midtown" });
+    const d = normalizeDraft({ ...modelDraft, description: "Free jazz with $5 drinks.", terms: null, isFree: true }, free);
+    assert.equal(d.isFree, true);
+    assert.equal(d.participationCost, null);
+    assert.equal(d.description, "Free jazz with $5 drinks.");
+  });
+});
 
 describe("schema builder", () => {
   it("limits outlet ids and discount types to the request's lists", () => {
