@@ -15,7 +15,7 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ContentType, VoiceContentRequest, WEEKDAYS } from "./request.js";
 
-export const PROMPT_VERSION = "voice-content@2026-11-05.1";
+export const PROMPT_VERSION = "voice-content@2026-11-06.1";
 
 const LABELS: Record<ContentType, string> = {
   offer: "offer (a deal or discount)",
@@ -110,7 +110,8 @@ export function buildCalendar(localDate: string, maxDaysAhead: number): string[]
 function contextMessage(req: VoiceContentRequest): string {
   const outlets = req.outlets.map((o) => {
     const where = [o.address, o.city].filter(Boolean).join(", ");
-    return `- id ${o.id}: "${o.name}"${where ? `, ${where}` : ""}. Today there: ${o.localDate}.`;
+    const name = o.name ? `"${o.name}"` : "(no name)";
+    return `- id ${o.id}: ${name}${where ? `, ${where}` : ""}. Today there: ${o.localDate}.`;
   });
 
   // Outlets in different time zones can be on different days.
@@ -120,7 +121,7 @@ function contextMessage(req: VoiceContentRequest): string {
 
   return [
     `Content type: ${req.contentType}`,
-    `Business: ${req.business.name}${req.business.industry ? ` (${req.business.industry})` : ""}`,
+    `Business: ${req.business.name || "(no name)"}${req.business.industry ? ` (${req.business.industry})` : ""}`,
     `Food and drink business: ${req.business.isFoodAndDrink ? "yes" : "no"}`,
     `Phone language hint: ${req.locale ?? "none"}`,
     "Outlets:",

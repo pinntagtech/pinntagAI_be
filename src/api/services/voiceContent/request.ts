@@ -18,11 +18,20 @@ export const DAY_PARTS = ["BREAKFAST", "BRUNCH", "LUNCH", "DINNER", "LATE_NIGHT"
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expected YYYY-MM-DD");
 
+// Descriptive context for the model, not data we act on. The backend's outlets
+// can have no name (Outlet.name is optional), so a gap or an overlong value must
+// never reject a paid request.
+const contextText = (max: number) =>
+  z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim().slice(0, max));
+
 const OutletSchema = z.object({
   id: z.string().min(1).max(64),
-  name: z.string().max(200),
-  address: z.string().max(500).nullish(),
-  city: z.string().max(200).nullish(),
+  name: contextText(200),
+  address: contextText(500),
+  city: contextText(200),
   timezone: z.string().min(1).max(64),
   localDate: isoDate,
   localWeekday: z.enum(WEEKDAYS),
@@ -39,8 +48,8 @@ export const VoiceContentRequestSchema = z
     locale: z.string().max(20).optional(),
     nowIso: z.string().datetime().optional(),
     business: z.object({
-      name: z.string().min(1).max(200),
-      industry: z.string().max(200).nullish(),
+      name: contextText(200),
+      industry: contextText(200),
       isFoodAndDrink: z.boolean(),
       verified: z.boolean().optional(),
     }),
