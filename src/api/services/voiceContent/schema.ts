@@ -120,10 +120,12 @@ export const CONTENT_TYPE_FIELDS: Record<ContentType, ContentTypeFields> = {
     json: (req) => ({
       discountType: enumOrNull(req.allowedDiscountTypes),
       discountValue: strOrNull('Number only: "20" for 20% off, "10" for $10 off'),
+      participationCost: strOrNull('Minimum spend to get the deal as a number, e.g. "20"'),
     }),
     zod: (req) => ({
       discountType: zEnumOrNull(req.allowedDiscountTypes),
       discountValue: z.string().nullable(),
+      participationCost: z.string().nullable(),
     }),
   },
   business_event: {

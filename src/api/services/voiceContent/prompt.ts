@@ -15,7 +15,7 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ContentType, VoiceContentRequest, WEEKDAYS } from "./request.js";
 
-export const PROMPT_VERSION = "voice-content@2026-11-06.1";
+export const PROMPT_VERSION = "voice-content@2026-11-06.2";
 
 const LABELS: Record<ContentType, string> = {
   offer: "offer (a deal or discount)",
@@ -28,6 +28,7 @@ const TYPE_RULES: Record<ContentType, (req: VoiceContentRequest) => string[]> = 
     `discountType: exactly one of ${JSON.stringify(req.allowedDiscountTypes)}, or null.`,
     "Prefer the most specific type: happy hour wording (\"hora feliz\") is \"Happy Hour\", buy one get one (\"2x1\") is \"BOGO\", \"20% off\" is \"% Off\", \"$5 off\" is \"$ Off\". Use \"Custom Deal\" only when none fits. Only use types from the list.",
     'discountValue: a number string, "20" for 20% off or "10" for $10 off; null for every other discount type. % Off is at most 95.',
+    'participationCost: the minimum a customer must spend to get the deal, as a number string ("20"), else null. This covers a minimum offer value, order value, purchase or spend ("spend at least $20", "valor mínimo", "compra mínima", "consumo mínimo"). Never the discount amount or an item\'s price. Also state the minimum in terms.',
     "An event described when an offer was asked for is not_relevant, unless it includes a deal that can be read as an offer.",
   ],
   business_event: () => [

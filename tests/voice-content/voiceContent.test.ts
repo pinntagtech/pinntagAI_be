@@ -96,11 +96,6 @@ describe("event minimum cost", () => {
     assert.equal(missingFields(d, req).includes("participationCost"), false);
   });
 
-  it("does not change offers", () => {
-    const system = buildMessages(makeRequest())[0].content as string;
-    assert.doesNotMatch(system, /participationCost/);
-  });
-
   it("reads the minimum from the text", () => {
     const cases: Array<[string, string]> = [
       ["The minimum value for this event is 20 dollars", "20"],
@@ -189,17 +184,46 @@ describe("event minimum cost", () => {
     assert.ok(missingFields(d, req).includes("description"));
   });
 
-  it("does not touch offers or events without a minimum", () => {
-    const offerReq = makeRequest({ text: "20 dollars off with a minimum spend of 50 dollars" });
-    const offer = normalizeDraft(offerOutput({ discountType: "$ Off", discountValue: "20" }).draft, offerReq);
-    assert.equal(offer.participationCost, null);
-    assert.equal(offer.isFree, null);
-
+  it("does not touch events without a minimum", () => {
     const free = makeRequest({ contentType: "business_event", text: "free jazz night saturday at midtown" });
     const d = normalizeDraft({ ...modelDraft, description: "Free jazz with $5 drinks.", terms: null, isFree: true }, free);
     assert.equal(d.isFree, true);
     assert.equal(d.participationCost, null);
     assert.equal(d.description, "Free jazz with $5 drinks.");
+  });
+});
+
+describe("offer minimum cost", () => {
+  const spoken = "50% off on pizza. 5 PM to 7 PM every day. Minimum offer value $20.";
+  const copy = { description: "Enjoy 50% off pizza. A minimum order value of $20 is required.", terms: "Minimum offer value $20." };
+
+  it("offers the field in both schemas and the prompt", () => {
+    const req = makeRequest();
+    assert.match(props(draftOf(buildJsonSchema(req))).participationCost.description, /Minimum spend/);
+    assert.match(buildMessages(req)[0].content as string, /participationCost:.*minimum offer value/);
+    const out = offerOutput({ participationCost: "20" });
+    assert.equal(buildZodSchema(req).safeParse(out).success, true);
+  });
+
+  it("saves the minimum and keeps the condition in the copy", () => {
+    const d = normalizeDraft(offerOutput({ discountType: "% Off", discountValue: "50", ...copy }).draft, makeRequest({ text: spoken }));
+    assert.equal(d.participationCost, "20");
+    assert.equal(d.discountValue, "50");
+    assert.equal(d.isFree, null);
+    assert.equal(d.description, copy.description);
+    assert.equal(d.terms, copy.terms);
+  });
+
+  it("takes the minimum from the model when the text is phrased another way", () => {
+    const req = makeRequest({ text: "20 percent off when you spend at least 30 dollars" });
+    assert.equal(normalizeDraft(offerOutput({ participationCost: "$30" }).draft, req).participationCost, "30");
+  });
+
+  it("does not take the discount or a headcount for a minimum", () => {
+    const off = makeRequest({ text: "20 dollars off with a minimum spend of 50 dollars" });
+    assert.equal(normalizeDraft(offerOutput({ discountType: "$ Off", discountValue: "20" }).draft, off).participationCost, "50");
+    const people = makeRequest({ text: "20% off pizza minimum 2 people" });
+    assert.equal(normalizeDraft(offerOutput().draft, people).participationCost, null);
   });
 });
 

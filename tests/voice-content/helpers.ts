@@ -59,6 +59,7 @@ export function offerOutput(draftOverrides: Record<string, unknown> = {}, top: R
       },
       discountType: "Happy Hour",
       discountValue: null,
+      participationCost: null,
       ...draftOverrides,
     },
     ...top,

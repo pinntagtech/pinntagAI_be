@@ -36,6 +36,12 @@
       "request": { "locale": "en-US", "text": "todos los domingos 2x1 en tacos de 2 a 4 de la tarde en Midtown" },
       "expect": { "language": "es", "discountType": "BOGO", "outlets": ["Midtown"],
         "schedule": { "recurring": { "startDate": "2026-10-25", "endDate": null, "weekDays": [["sun", "14:00", "16:00"]] } } }
+    },
+    {
+      "id": "es-offer-compra-minima",
+      "request": { "locale": "es-US", "text": "50% de descuento en pizza este sábado de 5 a 7 de la tarde en Downtown compra mínima de 20 dólares" },
+      "expect": { "language": "es", "discountType": "% Off", "discountValue": "50", "participationCost": "20", "outlets": ["Downtown"],
+        "schedule": { "fixed": [["2026-10-24", "17:00", "19:00"]] } }
     }
   ]
 }

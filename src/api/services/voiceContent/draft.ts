@@ -45,7 +45,7 @@ function numberString(v: unknown): string | null {
   return m ? String(Number(m[0])) : s;
 }
 
-// ── Event minimum ────────────────────────────────────────────────────────────
+// ── Minimum cost ─────────────────────────────────────────────────────────────
 
 const MIN_WORD = "(?:minimum|m[ií]nim[oa])";
 const COST_NOUN = "(?:value|cost|spend|purchase|order|amount|price|charge|valor|costo|coste|consumo|gasto|compra|precio|monto|cantidad)";
@@ -114,6 +114,8 @@ export function normalizeDraft(raw: Draft, req: VoiceContentRequest): Draft {
 
   if (req.contentType === "offer") {
     d.discountValue = VALUE_DISCOUNT_TYPES.has(d.discountType) ? numberString(d.discountValue) : null;
+    // A minimum is a condition of the deal, so it stays in terms and description too.
+    d.participationCost = extractMinimumCost(req.text) ?? numberString(d.participationCost);
   }
   if (req.contentType === "business_event") {
     const minimum = extractMinimumCost(req.text);

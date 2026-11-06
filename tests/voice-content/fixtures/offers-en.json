@@ -42,6 +42,18 @@
       "request": { "text": "this friday only 10 dollars off any bottle of wine from 6 to 10 pm at downtown" },
       "expect": { "language": "en", "discountType": "$ Off", "discountValue": "10", "outlets": ["Downtown"],
         "schedule": { "fixed": [["2026-10-23", "18:00", "22:00"]] } }
+    },
+    {
+      "id": "en-offer-minimum-value",
+      "request": { "text": "50% off on pizza from 5 pm to 7 pm this saturday at downtown minimum offer value $20" },
+      "expect": { "language": "en", "discountType": "% Off", "discountValue": "50", "participationCost": "20", "outlets": ["Downtown"],
+        "schedule": { "fixed": [["2026-10-24", "17:00", "19:00"]] } }
+    },
+    {
+      "id": "en-offer-spend-at-least",
+      "request": { "text": "10 dollars off this saturday from 6 to 10 pm at midtown when you spend at least 40 dollars" },
+      "expect": { "language": "en", "discountType": "$ Off", "discountValue": "10", "participationCost": "40", "outlets": ["Midtown"],
+        "schedule": { "fixed": [["2026-10-24", "18:00", "22:00"]] } }
     }
   ]
 }
