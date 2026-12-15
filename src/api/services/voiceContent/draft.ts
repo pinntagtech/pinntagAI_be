@@ -82,6 +82,43 @@ function dropAmountSentences(copy: unknown, amount: string): unknown {
   return blankToNull(kept.join(" "));
 }
 
+// ── Clock times in the copy ──────────────────────────────────────────────────
+// The app shows the schedule next to the copy, so a time there only repeats it,
+// and the model tends to copy its 24-hour schedule values ("from 17:00 to 21:00").
+
+const CLOCK = "(?<![\\d$.,:])\\d{1,2}(?::[0-5]\\d)?";
+const MERIDIEM = "(?:\\s*(?:[ap]\\.?\\s?m\\b\\.?|o'?clock\\b|de\\s+la\\s+(?:ma[ñn]ana|tarde|noche)\\b))";
+const TIME = `(?:las\\s+)?${CLOCK}${MERIDIEM}?`;
+const TIME_PHRASES = [
+  // "from 17:00 to 21:00", "5-9 pm", "de 5 a 8 de la tarde", "desde las 5 hasta las 9 pm"
+  `(?:\\b(?:from|between|desde|de|entre)\\s+)?${TIME}\\s*(?:to|and|until|till|through|-|–|—|a|hasta|y)\\s*${TIME}`,
+  // "at 6 PM", "until 21:00", "a las 6 de la tarde"
+  `(?:\\b(?:at|until|till|by|from|after|before|starting|a|hasta|desde|despu[eé]s\\s+de)\\s+)?${TIME}`,
+].map((p) => new RegExp(p, "giu"));
+// Only drop a match that is surely a time; "20 to 30% off" has neither a colon nor am/pm.
+const SURELY_TIME = /\d:[0-5]\d|\d\s*[ap]\.?\s?m\b|o'?clock|de\s+la\s+(?:ma[ñn]ana|tarde|noche)/iu;
+
+/** Removes clock times and their prepositions; blank results become null. */
+export function dropClockTimes(copy: unknown): unknown {
+  if (typeof copy !== "string") return copy;
+  let out = copy;
+  for (const pattern of TIME_PHRASES) {
+    out = out.replace(pattern, (m: string, offset: number, all: string) => {
+      if (!SURELY_TIME.test(m)) return m;
+      // "8 p.m." may also end the sentence; keep that full stop.
+      const ends = /^\s*(?:$|[\p{Lu}¿¡])/u.test(all.slice(offset + m.length));
+      return m.endsWith(".") && ends ? "." : "";
+    });
+  }
+  if (out === copy) return copy;
+  out = out
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/,([.!?])/g, "$1")
+    .replace(/^[\s,;:]+/, "");
+  return blankToNull(out);
+}
+
 function normalizeTags(tags: unknown, maxTags: number): string[] {
   if (!Array.isArray(tags)) return [];
   const seen = new Set<string>();
@@ -105,8 +142,8 @@ function normalizeSchedule(s: any) {
 export function normalizeDraft(raw: Draft, req: VoiceContentRequest): Draft {
   const d: Draft = { ...EMPTY_DRAFT, ...raw };
 
-  d.title = blankToNull(d.title);
-  d.description = blankToNull(d.description);
+  d.title = dropClockTimes(blankToNull(d.title));
+  d.description = dropClockTimes(blankToNull(d.description));
   d.terms = blankToNull(d.terms);
   d.tags = normalizeTags(d.tags, req.maxTags);
   d.outletIds = [...new Set(d.outletIds as string[])];

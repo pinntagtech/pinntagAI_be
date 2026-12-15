@@ -15,7 +15,7 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ContentType, VoiceContentRequest, WEEKDAYS } from "./request.js";
 
-export const PROMPT_VERSION = "voice-content@2026-11-06.2";
+export const PROMPT_VERSION = "voice-content@2026-12-15.1";
 
 const LABELS: Record<ContentType, string> = {
   offer: "offer (a deal or discount)",
@@ -60,6 +60,7 @@ function systemPrompt(req: VoiceContentRequest): string {
     "- Use only facts in the text. Never invent prices, items, conditions, links, dates or times.",
     "- Transcripts may lack punctuation, contain recognition errors or be several joined pieces. Read them as one description.",
     "- title: at most 80 characters, catchy and plain, no emoji, not all caps.",
+    "- Never write clock times or hours (\"5 PM\", \"17:00\", \"de 5 a 8\") in title, description or terms: the app shows the schedule next to them. Days are fine (\"this Friday\", \"every day\", \"todos los martes\").",
     "- description: 2 to 4 sentences, 50 to 1000 characters, only stated facts. You may name the business or outlet.",
     `- tags: at most ${req.maxTags}, lower case, no "#".`,
     '- terms: only conditions the merchant stated (e.g. "Dine-in only"), else null.',
@@ -79,7 +80,7 @@ function systemPrompt(req: VoiceContentRequest): string {
       ? '- "every Tuesday" / "todos los martes": type "recurring", startDate the first matching date, endDate null unless an end was said.'
       : '- Weekly schedules are not allowed: for "every Tuesday" / "todos los martes" list each matching calendar date as a "fixed" entry.',
     "- Only use dates that appear in the calendar.",
-    '- Times are 24-hour HH:mm. "5 to 8" for happy hour or dinner is 17:00-20:00; "de 5 a 8 de la tarde" is 17:00-20:00; "al mediodía" is 12:00. Read hours without am/pm the way that fits the business.',
+    '- Schedule times are 24-hour HH:mm. "5 to 8" for happy hour or dinner is 17:00-20:00; "de 5 a 8 de la tarde" is 17:00-20:00; "al mediodía" is 12:00. Read hours without am/pm the way that fits the business.',
     '- end must be later than start. Write the times as said even if they cross midnight.',
     '- Default a missing end time only when the text implies one (a "lunch special" ends at 14:00). Otherwise, or when no day or time was said, set type, fixed and recurring all to null.',
   ];
