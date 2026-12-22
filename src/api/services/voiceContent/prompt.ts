@@ -15,7 +15,7 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { ContentType, VoiceContentRequest } from "./request.js";
 
-export const PROMPT_VERSION = "voice-content@2026-12-22.1";
+export const PROMPT_VERSION = "voice-content@2026-12-22.2";
 
 const LABELS: Record<ContentType, string> = {
   offer: "offer (a deal or discount)",
@@ -77,8 +77,8 @@ function systemPrompt(req: VoiceContentRequest): string {
     '- Write the day the merchant said, never a date you worked out: "today" / "tonight" / "hoy" / "esta noche" is "today"; "tomorrow" / "mañana" (the day) is "tomorrow"; a weekday ("this Saturday", "on Friday", "next Friday", "el próximo viernes", "este sábado") is its code ("sat", "fri"). The app turns the day into a date.',
     '- nextWeek is true only when the day is said to be in next week ("Friday next week", "next week on Monday", "el viernes de la próxima semana", "la semana que viene"); else false.',
     '- "this weekend" / "este fin de semana": two fixed entries, "sat" and "sun".',
-    '- date only when the merchant says a calendar date ("December 24", "el 31 de diciembre", "the 5th"): YYYY-MM-DD, the first such date on or after the outlet\'s today; day is then null.',
-    '- "every Tuesday" / "todos los martes" / "every day": type "recurring" with weekDays. startDay / startDate only when a start was said ("starting Monday"), else null; endDate only when an end date was said, else null.',
+    '- Never write a calendar date. When the merchant says one for an entry ("December 24", "el 31 de diciembre", "the 5th"), set that entry\'s day to "date": the app reads the date from the text.',
+    '- "every Tuesday" / "todos los martes" / "every day": type "recurring" with weekDays. startDay only for a start said as a day ("starting Monday"), else null. Start and end dates ("starting 28 December", "hasta el 31 de enero") are read by the app.',
     '- Schedule times are 24-hour HH:mm. "5 to 8" for happy hour or dinner is 17:00-20:00; "de 5 a 8 de la tarde" is 17:00-20:00; "al mediodía" is 12:00. Read hours without am/pm the way that fits the business.',
     '- end must be later than start. Write the times as said even if they cross midnight.',
     '- Default a missing end time only when the text implies one (a "lunch special" ends at 14:00). Otherwise, or when no day or time was said, set type, fixed and recurring all to null.',

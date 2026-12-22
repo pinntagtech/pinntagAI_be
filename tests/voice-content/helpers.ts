@@ -54,7 +54,7 @@ export function offerOutput(draftOverrides: Record<string, unknown> = {}, top: R
       outletIds: [DOWNTOWN],
       schedule: {
         type: "fixed",
-        fixed: [{ day: "fri", nextWeek: false, date: null, start: "17:00", end: "20:00" }],
+        fixed: [{ day: "fri", nextWeek: false, start: "17:00", end: "20:00" }],
         recurring: null,
       },
       discountType: "Happy Hour",

@@ -11,7 +11,7 @@
 //  even when the model writes it into the copy instead.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { addDays, DAY_REFS, DayRef, firstOnOrAfter, isIsoDate, resolveDay, weekdayOf } from "./calendar.js";
+import { addDays, DAY_REFS, DayRef, extractSaidDates, firstOnOrAfter, resolveDay, weekdayOf } from "./calendar.js";
 import { ContentType, VoiceContentRequest, Weekday } from "./request.js";
 import { ModelOutput } from "./schema.js";
 
@@ -142,6 +142,7 @@ const NO_SCHEDULE = { type: null, fixed: null, recurring: null };
  * the weekly plan, a weekly schedule becomes its dates in the window.
  */
 function resolveSchedule(s: any, today: string, req: VoiceContentRequest) {
+  const said = extractSaidDates(req.text, today);
   const last = addDays(today, req.maxDaysAhead);
   const inWindow = (date: string) => date >= today && date <= last;
   const asFixed = (fixed: Array<{ date: string; start: unknown; end: unknown }>) => {
@@ -151,17 +152,21 @@ function resolveSchedule(s: any, today: string, req: VoiceContentRequest) {
     return kept.length ? { type: "fixed", fixed: kept, recurring: null } : NO_SCHEDULE;
   };
 
-  const dayOrDate = (day: unknown, nextWeek: unknown, date: unknown): string | null => {
-    if (typeof day === "string" && (DAY_REFS as readonly string[]).includes(day)) {
-      return resolveDay(today, day as DayRef, nextWeek === true);
-    }
-    return isIsoDate(date) ? date : null;
-  };
+  const fromDay = (day: unknown, nextWeek: unknown): string | null =>
+    typeof day === "string" && (DAY_REFS as readonly string[]).includes(day)
+      ? resolveDay(today, day as DayRef, nextWeek === true)
+      : null;
 
   if (s?.type === "fixed" && Array.isArray(s.fixed)) {
+    // Entries on "the date said" take the text's dates in order.
+    const dates = said.map((d) => d.date);
     return asFixed(
       s.fixed
-        .map((e: any) => ({ date: dayOrDate(e?.day, e?.nextWeek, e?.date), start: e?.start, end: e?.end }))
+        .map((e: any) => ({
+          date: e?.day === "date" ? dates.shift() ?? null : fromDay(e?.day, e?.nextWeek),
+          start: e?.start,
+          end: e?.end,
+        }))
         .filter((e: any): e is { date: string; start: unknown; end: unknown } => e.date !== null),
     );
   }
@@ -169,10 +174,14 @@ function resolveSchedule(s: any, today: string, req: VoiceContentRequest) {
   if (s?.type === "recurring" && s.recurring && s.recurring.weekDays?.length) {
     const r = s.recurring;
     const days = [...new Set(r.weekDays.map((w: any) => w.day))] as Weekday[];
-    const from = dayOrDate(r.startDay, r.startNextWeek, r.startDate) ?? today;
-    const startDate = firstOnOrAfter(from, days);
+    // A start said as a date is kept as said: the backend pulls a start past
+    // the window back to its last day, so snapping "Mon 28 Dec" to Fri 1 Jan
+    // could move it. A lone date with no "until" is a start ("every Friday, 28 December").
+    const saidStart = said.find((d) => d.role === "start") ?? (said.length === 1 && said[0].role === null ? said[0] : undefined);
+    const startDate = saidStart?.date ?? fromDay(r.startDay, r.startNextWeek) ?? firstOnOrAfter(today, days);
     if (!startDate) return NO_SCHEDULE;
-    const endDate = isIsoDate(r.endDate) && r.endDate >= startDate ? r.endDate : null;
+    const saidEnd = said.find((d) => d.role === "end")?.date;
+    const endDate = saidEnd && saidEnd >= startDate ? saidEnd : null;
     if (!req.recurringAllowed) {
       const fixed = [];
       for (let date = startDate; date <= (endDate ?? last) && date <= last; date = addDays(date, 1)) {

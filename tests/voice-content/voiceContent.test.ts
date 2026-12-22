@@ -8,7 +8,7 @@ import { VoiceContentRequestSchema, WEEKDAYS } from "../../src/api/services/voic
 import { buildJsonSchema, buildZodSchema, JsonSchema } from "../../src/api/services/voiceContent/schema.js";
 import { buildMessages, PROMPT_VERSION } from "../../src/api/services/voiceContent/prompt.js";
 import { dropClockTimes, extractMinimumCost, missingFields, normalizeDraft } from "../../src/api/services/voiceContent/draft.js";
-import { addDays, weekdayOf } from "../../src/api/services/voiceContent/calendar.js";
+import { addDays, extractSaidDates, weekdayOf } from "../../src/api/services/voiceContent/calendar.js";
 import { VoiceContentError } from "../../src/api/services/voiceContent/errors.js";
 import { CallModel, generateDraft } from "../../src/api/services/voiceContent/voiceContent.service.js";
 import { completion, DOWNTOWN, makeRequest, MIDTOWN, offerOutput } from "./helpers.js";
@@ -360,17 +360,22 @@ describe("prompt builder", () => {
 describe("schedule days", () => {
   // Outlets' today is Friday 2026-10-23 unless a test says otherwise.
   const entry = (day: string | null, extra: Record<string, unknown> = {}) => ({
-    day, nextWeek: false, date: null, start: "17:00", end: "20:00", ...extra,
+    day, nextWeek: false, start: "17:00", end: "20:00", ...extra,
   });
-  const fixed = (entries: unknown[], req = makeRequest()) =>
+  const fixed = (entries: unknown[], req = makeRequest()): any =>
     normalizeDraft(offerOutput({ schedule: { type: "fixed", fixed: entries, recurring: null } }).draft, req).schedule;
   const dates = (s: any) => s.fixed?.map((e: any) => e.date) ?? null;
 
   it("asks the model for days, not dates", () => {
     const draft = draftOf(buildJsonSchema(makeRequest()));
     const entry = props(props(draft).schedule).fixed.anyOf[0].items;
-    assert.deepEqual(props(entry).day.enum, ["today", "tomorrow", "sun", "mon", "tue", "wed", "thu", "fri", "sat", null]);
-    assert.match(buildMessages(makeRequest())[0].content as string, /never a date you worked out/);
+    assert.deepEqual(props(entry).day.enum, ["today", "tomorrow", "sun", "mon", "tue", "wed", "thu", "fri", "sat", "date", null]);
+    assert.equal(props(entry).date, undefined);
+    const recurring = props(props(draft).schedule).recurring.anyOf[0];
+    assert.deepEqual(Object.keys(props(recurring)).sort(), ["startDay", "startNextWeek", "weekDays"]);
+    const system = buildMessages(makeRequest())[0].content as string;
+    assert.match(system, /never a date you worked out/);
+    assert.match(system, /Never write a calendar date/);
   });
 
   it("turns each weekday into the coming one, from any day of the week", () => {
@@ -389,33 +394,44 @@ describe("schedule days", () => {
     }
   });
 
-  it("reads today, tomorrow, next week and said dates", () => {
+  it("reads today, tomorrow and next week", () => {
     assert.deepEqual(dates(fixed([entry("today")])), ["2026-10-23"]);
     assert.deepEqual(dates(fixed([entry("tomorrow")])), ["2026-10-24"]);
     assert.deepEqual(dates(fixed([entry("fri", { nextWeek: true })])), ["2026-10-30"]);
-    assert.deepEqual(dates(fixed([entry(null, { date: "2026-10-28" })])), ["2026-10-28"]);
     assert.deepEqual(dates(fixed([entry("sun"), entry("sat")])), ["2026-10-24", "2026-10-25"]);
   });
 
+  it("takes a said date from the text, never from the model", () => {
+    const req = (text: string, extra: Record<string, unknown> = {}) => makeRequest({ text, ...extra });
+    assert.deepEqual(dates(fixed([entry("date")], req("wine night on october 28th at downtown"))), ["2026-10-28"]);
+    assert.deepEqual(dates(fixed([entry("date")], req("cena especial el 28 de octubre"))), ["2026-10-28"]);
+    assert.deepEqual(
+      dates(fixed([entry("date"), entry("date")], req("tastings on 24 October and 29 October"))),
+      ["2026-10-24", "2026-10-29"],
+    );
+    // A "date" entry with no date in the text, or an old model reply with its own date, places nothing.
+    assert.equal(fixed([entry("date")], req("wine night soon")).type, null);
+    assert.equal(fixed([entry(null, { date: "2026-10-28" })], req("wine night soon")).type, null);
+  });
+
   it("drops dates outside the window, as the calendar used to", () => {
-    assert.deepEqual(dates(fixed([entry(null, { date: "2026-11-15" }), entry("sat")])), ["2026-10-24"]);
-    assert.equal(fixed([entry(null, { date: "2026-11-15" })]).type, null);
-    assert.equal(fixed([entry(null, { date: "2026-10-22" })]).type, null);
+    const req = makeRequest({ text: "anniversary party on november 15 from 7 to 11 pm, and saturday drinks" });
+    assert.deepEqual(dates(fixed([entry("date"), entry("sat")], req)), ["2026-10-24"]);
+    assert.equal(fixed([entry("date")], req).type, null);
     assert.deepEqual(dates(fixed([entry("tue", { nextWeek: true })], makeRequest({ maxDaysAhead: 14 }))), ["2026-11-03"]);
   });
 
   it("turns a weekly schedule into its dates in the window without the plan", () => {
     const req = makeRequest({ recurringAllowed: false, maxDaysAhead: 14 });
-    const weekly = { startDay: null, startNextWeek: false, startDate: null, endDate: null, weekDays: [{ day: "fri", start: "16:00", end: "19:00" }] };
+    const weekly = { startDay: null, startNextWeek: false, weekDays: [{ day: "fri", start: "16:00", end: "19:00" }] };
     const d = normalizeDraft(offerOutput({ schedule: { type: "recurring", fixed: null, recurring: weekly } }).draft, req);
     assert.equal(d.schedule.type, "fixed");
     assert.deepEqual(dates(d.schedule), ["2026-10-23", "2026-10-30", "2026-11-06"]);
     assert.equal(d.schedule.recurring, null);
   });
 
-  it("ignores a model date when it gave a day, and drops entries it cannot place", () => {
-    assert.deepEqual(dates(fixed([entry("sat", { date: "2026-10-22" })])), ["2026-10-24"]);
-    assert.deepEqual(fixed([entry(null), entry(null, { date: "2026-02-30" })]), { type: null, fixed: null, recurring: null });
+  it("drops entries it cannot place", () => {
+    assert.deepEqual(fixed([entry(null), entry("someday")]), { type: null, fixed: null, recurring: null });
   });
 
   it("reads days in the first chosen outlet's time zone", () => {
@@ -425,23 +441,66 @@ describe("schedule days", () => {
     assert.deepEqual(dates(d.schedule), ["2026-10-24"]);
   });
 
-  it("starts a weekly schedule on the first matching day", () => {
-    const weekly = (r: Record<string, unknown>) =>
+  describe("weekly start and end", () => {
+    // QA: said on Tuesday 2026-12-22, saved as "Start: Fri, 25 Dec".
+    const tuesday = { ...makeRequest().outlets[0], localDate: "2026-12-22", localWeekday: "tue" };
+    const weekly = (text: string, r: Record<string, unknown> = {}, day = "fri") =>
       normalizeDraft(
         offerOutput({
           schedule: {
             type: "recurring",
             fixed: null,
-            recurring: { startDay: null, startNextWeek: false, startDate: null, endDate: null, weekDays: [{ day: "tue", start: "17:00", end: "20:00" }], ...r },
+            recurring: { startDay: null, startNextWeek: false, weekDays: [{ day, start: "09:00", end: "18:00" }], ...r },
           },
         }).draft,
-        makeRequest(),
+        makeRequest({ text, outlets: [tuesday] }),
       ).schedule.recurring;
-    assert.equal(weekly({}).startDate, "2026-10-27");
-    assert.equal(weekly({ startDay: "mon", startNextWeek: true }).startDate, "2026-11-03");
-    assert.equal(weekly({ startDate: "2026-11-05", endDate: "2026-12-31" }).startDate, "2026-11-10");
-    assert.equal(weekly({ startDate: "2026-11-05", endDate: "2026-12-31" }).endDate, "2026-12-31");
-    assert.equal(weekly({ endDate: "2026-10-01" }).endDate, null);
+
+    it("keeps the start date said, even when the model missed it", () => {
+      const r = weekly("25% off all burgers every Friday from 9 am to 6 pm starting 28 December");
+      assert.equal(r.startDate, "2026-12-28");
+      assert.equal(r.endDate, null);
+    });
+
+    it("reads start and end in English and Spanish", () => {
+      const en = weekly("every friday from December 28th until January 31st");
+      assert.deepEqual([en.startDate, en.endDate], ["2026-12-28", "2027-01-31"]);
+      const es = weekly("2x1 todos los viernes a partir del 28 de diciembre hasta el 31 de enero");
+      assert.deepEqual([es.startDate, es.endDate], ["2026-12-28", "2027-01-31"]);
+      assert.equal(weekly("every friday, 28 december onwards").startDate, "2026-12-28");
+    });
+
+    it("starts on the first matching day or the day said when no date was said", () => {
+      assert.equal(weekly("every friday 9 to 6").startDate, "2026-12-25");
+      assert.equal(weekly("every friday starting monday", { startDay: "mon" }).startDate, "2026-12-28");
+      // An end said before the start, with its year, is dropped.
+      assert.equal(weekly("every friday starting 28 december until 1 december 2026").endDate, null);
+    });
+  });
+});
+
+describe("said dates", () => {
+  const T = "2026-12-22";
+  it("reads dates and whether they start or end", () => {
+    const cases: Array<[string, Array<[string, string | null]>]> = [
+      ["starting 28 December", [["2026-12-28", "start"]]],
+      ["from Dec. 28th, 2027 to January 2", [["2027-12-28", "start"], ["2028-01-02", "end"]]],
+      ["starting 28 December until 1 December", [["2026-12-28", "start"], ["2027-12-01", "end"]]],
+      ["valid through dec 31", [["2026-12-31", "end"]]],
+      ["happy hour from the 28th onwards", [["2026-12-28", "start"]]],
+      ["el día 24 cena especial", [["2026-12-24", null]]],
+      ["desde el 2 de enero de 2027", [["2027-01-02", "start"]]],
+      ["party on november 15", [["2027-11-15", null]]], // already passed this year
+    ];
+    for (const [text, expected] of cases) {
+      assert.deepEqual(extractSaidDates(text, T).map((d) => [d.date, d.role]), expected, text);
+    }
+  });
+
+  it("skips amounts, impossible and numeric dates", () => {
+    for (const text of ["$28 dec special", "February 30 special", "valid 28/12", "20% off 5 to 8 pm"]) {
+      assert.deepEqual(extractSaidDates(text, T), [], text);
+    }
   });
 });
 

@@ -49,17 +49,16 @@ const TIME_DESC = "24-hour HH:mm, wall-clock time at the outlet";
 
 // ── Fields shared by every content type ──────────────────────────────────────
 
-// The model names the day it heard; draft.ts turns it into a date (calendar.ts).
-// A date only comes back when the merchant said one ("December 24").
-const DAY_DESC = 'The day as said: "today", "tomorrow" or a weekday code; null when a calendar date was said';
+// The model names the day it heard and never writes a date: draft.ts turns
+// days into dates and reads calendar dates ("28 December") from the text.
+const ENTRY_DAYS = [...DAY_REFS, "date"] as const;
+const DAY_DESC = '"today", "tomorrow", a weekday code, or "date" when a calendar date was said for it';
 const NEXT_WEEK_DESC = 'true only when the day is said to be next week ("next week", "la próxima semana")';
-const SAID_DATE_DESC = "YYYY-MM-DD, only for a calendar date said in the text, else null";
 
 function scheduleJson(): JsonSchema {
   const fixedEntry = obj({
-    day: { ...enumOrNull(DAY_REFS), description: DAY_DESC },
+    day: { ...enumOrNull(ENTRY_DAYS), description: DAY_DESC },
     nextWeek: { type: "boolean", description: NEXT_WEEK_DESC },
-    date: strOrNull(SAID_DATE_DESC),
     start: str(TIME_DESC),
     end: str(TIME_DESC),
   });
@@ -69,10 +68,8 @@ function scheduleJson(): JsonSchema {
     end: str(TIME_DESC),
   });
   const recurring = obj({
-    startDay: { ...enumOrNull(DAY_REFS), description: "Only when a start day is said; null starts at the first matching day" },
+    startDay: { ...enumOrNull(DAY_REFS), description: 'Only for a start said as a day ("starting Monday"), else null' },
     startNextWeek: { type: "boolean", description: NEXT_WEEK_DESC },
-    startDate: strOrNull(SAID_DATE_DESC),
-    endDate: strOrNull(SAID_DATE_DESC),
     weekDays: { type: "array", items: weekDay },
   });
   // Weekly wording is always "recurring"; without the plan, draft.ts turns it
@@ -87,9 +84,8 @@ function scheduleJson(): JsonSchema {
 function scheduleZod() {
   const fixedEntry = z
     .object({
-      day: z.enum(DAY_REFS).nullable(),
+      day: z.enum(ENTRY_DAYS).nullable(),
       nextWeek: z.boolean(),
-      date: z.string().nullable(),
       start: z.string(),
       end: z.string(),
     })
@@ -99,8 +95,6 @@ function scheduleZod() {
     .object({
       startDay: z.enum(DAY_REFS).nullable(),
       startNextWeek: z.boolean(),
-      startDate: z.string().nullable(),
-      endDate: z.string().nullable(),
       weekDays: z.array(weekDay),
     })
     .strict();
