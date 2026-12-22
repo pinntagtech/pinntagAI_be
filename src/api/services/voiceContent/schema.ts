@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { z } from "zod";
+import { DAY_REFS } from "./calendar.js";
 import { ContentType, DAY_PARTS, VoiceContentRequest, WEEKDAYS } from "./request.js";
 
 export type JsonSchema = Record<string, unknown>;
@@ -44,41 +45,70 @@ const enumOrNull = (values: readonly string[]): JsonSchema =>
 const zEnumOrNull = (values: readonly string[]) =>
   values.length ? z.enum(values as [string, ...string[]]).nullable() : z.null();
 
-const DATE_DESC = "YYYY-MM-DD";
 const TIME_DESC = "24-hour HH:mm, wall-clock time at the outlet";
 
 // ── Fields shared by every content type ──────────────────────────────────────
 
-function scheduleJson(req: VoiceContentRequest): JsonSchema {
-  const fixedEntry = obj({ date: str(DATE_DESC), start: str(TIME_DESC), end: str(TIME_DESC) });
+// The model names the day it heard; draft.ts turns it into a date (calendar.ts).
+// A date only comes back when the merchant said one ("December 24").
+const DAY_DESC = 'The day as said: "today", "tomorrow" or a weekday code; null when a calendar date was said';
+const NEXT_WEEK_DESC = 'true only when the day is said to be next week ("next week", "la próxima semana")';
+const SAID_DATE_DESC = "YYYY-MM-DD, only for a calendar date said in the text, else null";
+
+function scheduleJson(): JsonSchema {
+  const fixedEntry = obj({
+    day: { ...enumOrNull(DAY_REFS), description: DAY_DESC },
+    nextWeek: { type: "boolean", description: NEXT_WEEK_DESC },
+    date: strOrNull(SAID_DATE_DESC),
+    start: str(TIME_DESC),
+    end: str(TIME_DESC),
+  });
   const weekDay = obj({
     day: { type: "string", enum: [...WEEKDAYS] },
     start: str(TIME_DESC),
     end: str(TIME_DESC),
   });
   const recurring = obj({
-    startDate: str(DATE_DESC),
-    endDate: strOrNull(DATE_DESC),
+    startDay: { ...enumOrNull(DAY_REFS), description: "Only when a start day is said; null starts at the first matching day" },
+    startNextWeek: { type: "boolean", description: NEXT_WEEK_DESC },
+    startDate: strOrNull(SAID_DATE_DESC),
+    endDate: strOrNull(SAID_DATE_DESC),
     weekDays: { type: "array", items: weekDay },
   });
+  // Weekly wording is always "recurring"; without the plan, draft.ts turns it
+  // into the matching dates in the window.
   return obj({
-    type: enumOrNull(req.recurringAllowed ? ["fixed", "recurring"] : ["fixed"]),
+    type: enumOrNull(["fixed", "recurring"]),
     fixed: nullable({ type: "array", items: fixedEntry }),
-    recurring: req.recurringAllowed ? nullable(recurring) : { type: "null" },
+    recurring: nullable(recurring),
   });
 }
 
-function scheduleZod(req: VoiceContentRequest) {
-  const fixedEntry = z.object({ date: z.string(), start: z.string(), end: z.string() }).strict();
+function scheduleZod() {
+  const fixedEntry = z
+    .object({
+      day: z.enum(DAY_REFS).nullable(),
+      nextWeek: z.boolean(),
+      date: z.string().nullable(),
+      start: z.string(),
+      end: z.string(),
+    })
+    .strict();
   const weekDay = z.object({ day: z.enum(WEEKDAYS), start: z.string(), end: z.string() }).strict();
   const recurring = z
-    .object({ startDate: z.string(), endDate: z.string().nullable(), weekDays: z.array(weekDay) })
+    .object({
+      startDay: z.enum(DAY_REFS).nullable(),
+      startNextWeek: z.boolean(),
+      startDate: z.string().nullable(),
+      endDate: z.string().nullable(),
+      weekDays: z.array(weekDay),
+    })
     .strict();
   return z
     .object({
-      type: zEnumOrNull(req.recurringAllowed ? ["fixed", "recurring"] : ["fixed"]),
+      type: zEnumOrNull(["fixed", "recurring"]),
       fixed: z.array(fixedEntry).nullable(),
-      recurring: req.recurringAllowed ? recurring.nullable() : z.null(),
+      recurring: recurring.nullable(),
     })
     .strict();
 }
@@ -91,7 +121,7 @@ function commonJson(req: VoiceContentRequest): Record<string, JsonSchema> {
     terms: strOrNull(),
     dayPart: enumOrNull(req.business.isFoodAndDrink ? DAY_PARTS : []),
     outletIds: { type: "array", items: { type: "string", enum: req.outlets.map((o) => o.id) } },
-    schedule: scheduleJson(req),
+    schedule: scheduleJson(),
   };
 }
 
@@ -104,7 +134,7 @@ function commonZod(req: VoiceContentRequest) {
     terms: z.string().nullable(),
     dayPart: zEnumOrNull(req.business.isFoodAndDrink ? DAY_PARTS : []),
     outletIds: z.array(z.enum(ids)),
-    schedule: scheduleZod(req),
+    schedule: scheduleZod(),
   };
 }
 

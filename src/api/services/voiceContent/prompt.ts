@@ -3,19 +3,19 @@
 //
 //  Three messages:
 //    1. system  — rules shared by every content type plus the type's own rules
-//    2. user    — request context: business, outlets, a date calendar per
-//                 outlet "today", limits
+//    2. user    — request context: business, outlets with their local
+//                 "today", limits
 //    3. user    — the merchant text alone, between markers, as data
 //
-//  The calendar is precomputed so the model looks dates up instead of doing
-//  date arithmetic. Bump PROMPT_VERSION on any wording change and re-run
+//  The model names the days it heard and code turns them into dates
+//  (calendar.ts), so it never does date arithmetic. Bump PROMPT_VERSION on any wording change and re-run
 //  `npm run eval:voice-content`.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
-import { ContentType, VoiceContentRequest, WEEKDAYS } from "./request.js";
+import { ContentType, VoiceContentRequest } from "./request.js";
 
-export const PROMPT_VERSION = "voice-content@2026-12-15.1";
+export const PROMPT_VERSION = "voice-content@2026-12-22.1";
 
 const LABELS: Record<ContentType, string> = {
   offer: "offer (a deal or discount)",
@@ -74,12 +74,11 @@ function systemPrompt(req: VoiceContentRequest): string {
     '- Names may be misheard ("down town", "mid town", "Peach tree"). Match each mention to the closest outlet name or address. If a mention fits two outlets equally, include both.',
     "",
     "# Schedule",
-    "- Resolve relative dates only from the calendar of the chosen outlet(s) below. Never use any other idea of today.",
-    '- "this Friday" / "este viernes": the first Friday in the calendar (today if today is Friday). "this weekend": fixed entries for the Saturday and Sunday. "tonight" / "hoy": today.',
-    req.recurringAllowed
-      ? '- "every Tuesday" / "todos los martes": type "recurring", startDate the first matching date, endDate null unless an end was said.'
-      : '- Weekly schedules are not allowed: for "every Tuesday" / "todos los martes" list each matching calendar date as a "fixed" entry.',
-    "- Only use dates that appear in the calendar.",
+    '- Write the day the merchant said, never a date you worked out: "today" / "tonight" / "hoy" / "esta noche" is "today"; "tomorrow" / "mañana" (the day) is "tomorrow"; a weekday ("this Saturday", "on Friday", "next Friday", "el próximo viernes", "este sábado") is its code ("sat", "fri"). The app turns the day into a date.',
+    '- nextWeek is true only when the day is said to be in next week ("Friday next week", "next week on Monday", "el viernes de la próxima semana", "la semana que viene"); else false.',
+    '- "this weekend" / "este fin de semana": two fixed entries, "sat" and "sun".',
+    '- date only when the merchant says a calendar date ("December 24", "el 31 de diciembre", "the 5th"): YYYY-MM-DD, the first such date on or after the outlet\'s today; day is then null.',
+    '- "every Tuesday" / "todos los martes" / "every day": type "recurring" with weekDays. startDay / startDate only when a start was said ("starting Monday"), else null; endDate only when an end date was said, else null.',
     '- Schedule times are 24-hour HH:mm. "5 to 8" for happy hour or dinner is 17:00-20:00; "de 5 a 8 de la tarde" is 17:00-20:00; "al mediodía" is 12:00. Read hours without am/pm the way that fits the business.',
     '- end must be later than start. Write the times as said even if they cross midnight.',
     '- Default a missing end time only when the text implies one (a "lunch special" ends at 14:00). Otherwise, or when no day or time was said, set type, fixed and recurring all to null.',
@@ -89,37 +88,12 @@ function systemPrompt(req: VoiceContentRequest): string {
 
 // ── Context message ──────────────────────────────────────────────────────────
 
-function addDays(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
-function weekdayOf(isoDate: string): string {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-}
-
-/** Dates from `localDate` to `localDate + maxDaysAhead`, labelled with weekdays. */
-export function buildCalendar(localDate: string, maxDaysAhead: number): string[] {
-  const out: string[] = [];
-  for (let i = 0; i <= maxDaysAhead; i++) {
-    const date = addDays(localDate, i);
-    out.push(`${date} ${weekdayOf(date)}${i === 0 ? " (today)" : ""}`);
-  }
-  return out;
-}
-
 function contextMessage(req: VoiceContentRequest): string {
   const outlets = req.outlets.map((o) => {
     const where = [o.address, o.city].filter(Boolean).join(", ");
     const name = o.name ? `"${o.name}"` : "(no name)";
-    return `- id ${o.id}: ${name}${where ? `, ${where}` : ""}. Today there: ${o.localDate}.`;
+    return `- id ${o.id}: ${name}${where ? `, ${where}` : ""}. Today there: ${o.localDate} (${o.localWeekday}).`;
   });
-
-  // Outlets in different time zones can be on different days.
-  const calendars = [...new Set(req.outlets.map((o) => o.localDate))].map(
-    (date) => `Calendar for outlets whose today is ${date}:\n${buildCalendar(date, req.maxDaysAhead).join("\n")}`,
-  );
 
   return [
     `Content type: ${req.contentType}`,
@@ -128,10 +102,6 @@ function contextMessage(req: VoiceContentRequest): string {
     `Phone language hint: ${req.locale ?? "none"}`,
     "Outlets:",
     ...outlets,
-    "",
-    ...calendars,
-    "",
-    `Weekly schedules allowed: ${req.recurringAllowed ? "yes" : "no"}`,
   ].join("\n");
 }
 

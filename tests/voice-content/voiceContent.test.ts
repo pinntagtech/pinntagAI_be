@@ -4,10 +4,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { APIError, APIUserAbortError } from "openai";
-import { VoiceContentRequestSchema } from "../../src/api/services/voiceContent/request.js";
+import { VoiceContentRequestSchema, WEEKDAYS } from "../../src/api/services/voiceContent/request.js";
 import { buildJsonSchema, buildZodSchema, JsonSchema } from "../../src/api/services/voiceContent/schema.js";
-import { buildCalendar, buildMessages, PROMPT_VERSION } from "../../src/api/services/voiceContent/prompt.js";
-import { extractMinimumCost, missingFields, normalizeDraft } from "../../src/api/services/voiceContent/draft.js";
+import { buildMessages, PROMPT_VERSION } from "../../src/api/services/voiceContent/prompt.js";
+import { dropClockTimes, extractMinimumCost, missingFields, normalizeDraft } from "../../src/api/services/voiceContent/draft.js";
+import { addDays, weekdayOf } from "../../src/api/services/voiceContent/calendar.js";
 import { VoiceContentError } from "../../src/api/services/voiceContent/errors.js";
 import { CallModel, generateDraft } from "../../src/api/services/voiceContent/voiceContent.service.js";
 import { completion, DOWNTOWN, makeRequest, MIDTOWN, offerOutput } from "./helpers.js";
@@ -162,10 +163,11 @@ describe("event minimum cost", () => {
     assert.equal(d.description, description);
   });
 
-  it("leaves other money and times in the copy", () => {
+  it("leaves other money and dates in the copy", () => {
     const description = "Doors open at 8:20 on October 20. The minimum value is 20 dollars. Parking is $120.";
     const d = normalizeDraft({ ...modelDraft, description, terms: null }, spoken);
-    assert.equal(d.description, "Doors open at 8:20 on October 20. Parking is $120.");
+    // The time goes as a clock time, not as the $20 minimum; the date and $120 stay.
+    assert.equal(d.description, "Doors open on October 20. Parking is $120.");
   });
 
   it("handles decimal amounts in the copy", () => {
@@ -227,6 +229,44 @@ describe("offer minimum cost", () => {
   });
 });
 
+describe("clock times in the copy", () => {
+  it("tells the model to keep times out of the copy", () => {
+    assert.match(buildMessages(makeRequest())[0].content as string, /Never write clock times or hours/);
+  });
+
+  it("removes the 24-hour times QA reported, and keeps the rest", () => {
+    const description =
+      "Enjoy 20% off all pizzas at Curry House this Friday from 17:00 to 21:00. There's no minimum spend required, so come and indulge in your favorite pizza!";
+    const d = normalizeDraft(offerOutput({ title: "20% Off Pizza 5-9 PM", description }).draft, makeRequest());
+    assert.equal(
+      d.description,
+      "Enjoy 20% off all pizzas at Curry House this Friday. There's no minimum spend required, so come and indulge in your favorite pizza!",
+    );
+    assert.equal(d.title, "20% Off Pizza");
+    assert.deepEqual(d.schedule.fixed, [{ date: "2026-10-23", start: "17:00", end: "20:00" }]);
+  });
+
+  it("removes spoken and Spanish times", () => {
+    const cases: Array<[string, string]> = [
+      ["Available every day from 5 PM to 7 PM.", "Available every day."],
+      ["Two drinks for just $10, from 5 to 8 p.m. Cheers!", "Two drinks for just $10. Cheers!"],
+      ["Happy hour 5-8pm at Midtown with $5 beers.", "Happy hour at Midtown with $5 beers."],
+      ["Doors open at 6 p.m. and the show starts at 19:30.", "Doors open and the show starts."],
+      ["2x1 en tacos todos los domingos de 2 a 4 de la tarde.", "2x1 en tacos todos los domingos."],
+    ];
+    for (const [input, expected] of cases) assert.equal(dropClockTimes(input), expected, input);
+  });
+
+  it("leaves numbers that are not times", () => {
+    for (const text of [
+      "Save 20 to 30% off on wine with a minimum spend of $20.",
+      "2 for 1 cocktails and 5 amazing tacos for $10 this Friday evening.",
+    ]) {
+      assert.equal(dropClockTimes(text), text);
+    }
+  });
+});
+
 describe("schema builder", () => {
   it("limits outlet ids and discount types to the request's lists", () => {
     const draft = draftOf(buildJsonSchema(makeRequest()));
@@ -248,8 +288,6 @@ describe("schema builder", () => {
     );
     assert.deepEqual(props(draft).dayPart, { type: "null" });
     assert.deepEqual(props(draft).discountType, { type: "null" });
-    assert.deepEqual(props(props(draft).schedule).recurring, { type: "null" });
-    assert.deepEqual(props(props(draft).schedule).type.enum, ["fixed", null]);
   });
 
   it("is strict-mode valid: every object closed and fully required", () => {
@@ -286,14 +324,6 @@ describe("schema builder", () => {
 // ── Prompt builder ───────────────────────────────────────────────────────────
 
 describe("prompt builder", () => {
-  it("builds a calendar from the outlet's local date", () => {
-    const cal = buildCalendar("2026-10-23", 7);
-    assert.equal(cal.length, 8);
-    assert.equal(cal[0], "2026-10-23 fri (today)");
-    assert.equal(cal[7], "2026-10-30 fri");
-    assert.equal(buildCalendar("2026-12-30", 3)[3], "2027-01-02 sat");
-  });
-
   it("puts the text alone in the last message and nowhere else", () => {
     const req = makeRequest();
     const msgs = buildMessages(req);
@@ -311,13 +341,13 @@ describe("prompt builder", () => {
   it("adapts to plan, industry and time zones", () => {
     const base = makeRequest();
     const sys = (r: any) => String(buildMessages(r)[0].content);
-    assert.match(sys(makeRequest({ recurringAllowed: false })), /Weekly schedules are not allowed/);
     assert.match(sys(makeRequest({ business: { name: "Spa", isFoodAndDrink: false } })), /dayPart: always null/);
     const ctx = String(
       buildMessages(makeRequest({ outlets: [base.outlets[0], { ...base.outlets[1], localDate: "2026-10-24", localWeekday: "sat" }] }))[1].content,
     );
-    assert.match(ctx, /today is 2026-10-23/);
-    assert.match(ctx, /today is 2026-10-24/);
+    assert.match(ctx, /Today there: 2026-10-23 \(fri\)/);
+    assert.match(ctx, /Today there: 2026-10-24 \(sat\)/);
+    assert.doesNotMatch(ctx, /Calendar/);
   });
 
   it("is versioned", () => {
@@ -326,6 +356,94 @@ describe("prompt builder", () => {
 });
 
 // ── Draft normalisation ──────────────────────────────────────────────────────
+
+describe("schedule days", () => {
+  // Outlets' today is Friday 2026-10-23 unless a test says otherwise.
+  const entry = (day: string | null, extra: Record<string, unknown> = {}) => ({
+    day, nextWeek: false, date: null, start: "17:00", end: "20:00", ...extra,
+  });
+  const fixed = (entries: unknown[], req = makeRequest()) =>
+    normalizeDraft(offerOutput({ schedule: { type: "fixed", fixed: entries, recurring: null } }).draft, req).schedule;
+  const dates = (s: any) => s.fixed?.map((e: any) => e.date) ?? null;
+
+  it("asks the model for days, not dates", () => {
+    const draft = draftOf(buildJsonSchema(makeRequest()));
+    const entry = props(props(draft).schedule).fixed.anyOf[0].items;
+    assert.deepEqual(props(entry).day.enum, ["today", "tomorrow", "sun", "mon", "tue", "wed", "thu", "fri", "sat", null]);
+    assert.match(buildMessages(makeRequest())[0].content as string, /never a date you worked out/);
+  });
+
+  it("turns each weekday into the coming one, from any day of the week", () => {
+    // Every weekday heard on every weekday: the QA failures were "sat" saved as
+    // Thursday 24 and "wed" as Monday 28.
+    const base = makeRequest().outlets[0];
+    for (let t = 0; t < 7; t++) {
+      const today = `2026-12-${String(20 + t).padStart(2, "0")}`; // Sun 20 … Sat 26
+      const req = makeRequest({ outlets: [{ ...base, localDate: today, localWeekday: WEEKDAYS[t] }] });
+      for (let w = 0; w < 7; w++) {
+        const [date] = dates(fixed([entry(WEEKDAYS[w])], req));
+        const ahead = (w - t + 7) % 7;
+        assert.equal(date, addDays(today, ahead), `${WEEKDAYS[w]} heard on ${WEEKDAYS[t]}`);
+        assert.equal(weekdayOf(date), WEEKDAYS[w]);
+      }
+    }
+  });
+
+  it("reads today, tomorrow, next week and said dates", () => {
+    assert.deepEqual(dates(fixed([entry("today")])), ["2026-10-23"]);
+    assert.deepEqual(dates(fixed([entry("tomorrow")])), ["2026-10-24"]);
+    assert.deepEqual(dates(fixed([entry("fri", { nextWeek: true })])), ["2026-10-30"]);
+    assert.deepEqual(dates(fixed([entry(null, { date: "2026-10-28" })])), ["2026-10-28"]);
+    assert.deepEqual(dates(fixed([entry("sun"), entry("sat")])), ["2026-10-24", "2026-10-25"]);
+  });
+
+  it("drops dates outside the window, as the calendar used to", () => {
+    assert.deepEqual(dates(fixed([entry(null, { date: "2026-11-15" }), entry("sat")])), ["2026-10-24"]);
+    assert.equal(fixed([entry(null, { date: "2026-11-15" })]).type, null);
+    assert.equal(fixed([entry(null, { date: "2026-10-22" })]).type, null);
+    assert.deepEqual(dates(fixed([entry("tue", { nextWeek: true })], makeRequest({ maxDaysAhead: 14 }))), ["2026-11-03"]);
+  });
+
+  it("turns a weekly schedule into its dates in the window without the plan", () => {
+    const req = makeRequest({ recurringAllowed: false, maxDaysAhead: 14 });
+    const weekly = { startDay: null, startNextWeek: false, startDate: null, endDate: null, weekDays: [{ day: "fri", start: "16:00", end: "19:00" }] };
+    const d = normalizeDraft(offerOutput({ schedule: { type: "recurring", fixed: null, recurring: weekly } }).draft, req);
+    assert.equal(d.schedule.type, "fixed");
+    assert.deepEqual(dates(d.schedule), ["2026-10-23", "2026-10-30", "2026-11-06"]);
+    assert.equal(d.schedule.recurring, null);
+  });
+
+  it("ignores a model date when it gave a day, and drops entries it cannot place", () => {
+    assert.deepEqual(dates(fixed([entry("sat", { date: "2026-10-22" })])), ["2026-10-24"]);
+    assert.deepEqual(fixed([entry(null), entry(null, { date: "2026-02-30" })]), { type: null, fixed: null, recurring: null });
+  });
+
+  it("reads days in the first chosen outlet's time zone", () => {
+    const base = makeRequest();
+    const req = makeRequest({ outlets: [base.outlets[0], { ...base.outlets[1], localDate: "2026-10-24", localWeekday: "sat" }] });
+    const d = normalizeDraft(offerOutput({ outletIds: [MIDTOWN], schedule: { type: "fixed", fixed: [entry("today")], recurring: null } }).draft, req);
+    assert.deepEqual(dates(d.schedule), ["2026-10-24"]);
+  });
+
+  it("starts a weekly schedule on the first matching day", () => {
+    const weekly = (r: Record<string, unknown>) =>
+      normalizeDraft(
+        offerOutput({
+          schedule: {
+            type: "recurring",
+            fixed: null,
+            recurring: { startDay: null, startNextWeek: false, startDate: null, endDate: null, weekDays: [{ day: "tue", start: "17:00", end: "20:00" }], ...r },
+          },
+        }).draft,
+        makeRequest(),
+      ).schedule.recurring;
+    assert.equal(weekly({}).startDate, "2026-10-27");
+    assert.equal(weekly({ startDay: "mon", startNextWeek: true }).startDate, "2026-11-03");
+    assert.equal(weekly({ startDate: "2026-11-05", endDate: "2026-12-31" }).startDate, "2026-11-10");
+    assert.equal(weekly({ startDate: "2026-11-05", endDate: "2026-12-31" }).endDate, "2026-12-31");
+    assert.equal(weekly({ endDate: "2026-10-01" }).endDate, null);
+  });
+});
 
 describe("draft normalisation", () => {
   it("matches the contract example", () => {

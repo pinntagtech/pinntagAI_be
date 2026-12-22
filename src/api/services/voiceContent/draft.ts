@@ -2,7 +2,8 @@
 //  draft.ts — model output → response draft
 //
 //  Cheap, lossless tidying only (tag casing, empty strings, a schedule whose
-//  `type` disagrees with its lists). Business rules — title length, date
+//  `type` disagrees with its lists), plus turning the days the model heard
+//  into dates. Business rules — title length, date
 //  window, % cap — stay in the backend, whose warnings measure our quality.
 //
 //  One exception: a spoken event minimum ("the minimum value is 20 dollars")
@@ -10,7 +11,8 @@
 //  even when the model writes it into the copy instead.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { ContentType, VoiceContentRequest } from "./request.js";
+import { addDays, DAY_REFS, DayRef, firstOnOrAfter, isIsoDate, resolveDay, weekdayOf } from "./calendar.js";
+import { ContentType, VoiceContentRequest, Weekday } from "./request.js";
 import { ModelOutput } from "./schema.js";
 
 // Every field of every content type, so fields that don't apply go out as null.
@@ -129,14 +131,64 @@ function normalizeTags(tags: unknown, maxTags: number): string[] {
   return [...seen].slice(0, maxTags);
 }
 
-function normalizeSchedule(s: any) {
-  if (s?.type === "fixed" && Array.isArray(s.fixed) && s.fixed.length) {
-    return { type: "fixed", fixed: s.fixed, recurring: null };
+// ── Schedule ─────────────────────────────────────────────────────────────────
+
+const NO_SCHEDULE = { type: null, fixed: null, recurring: null };
+
+/**
+ * Model schedule (days as heard) → response schedule (dates). `today` is the
+ * local date of the outlet the schedule is read in. Single dates outside the
+ * window and entries we cannot place are dropped rather than guessed; without
+ * the weekly plan, a weekly schedule becomes its dates in the window.
+ */
+function resolveSchedule(s: any, today: string, req: VoiceContentRequest) {
+  const last = addDays(today, req.maxDaysAhead);
+  const inWindow = (date: string) => date >= today && date <= last;
+  const asFixed = (fixed: Array<{ date: string; start: unknown; end: unknown }>) => {
+    const kept = fixed
+      .filter((e) => inWindow(e.date))
+      .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+    return kept.length ? { type: "fixed", fixed: kept, recurring: null } : NO_SCHEDULE;
+  };
+
+  const dayOrDate = (day: unknown, nextWeek: unknown, date: unknown): string | null => {
+    if (typeof day === "string" && (DAY_REFS as readonly string[]).includes(day)) {
+      return resolveDay(today, day as DayRef, nextWeek === true);
+    }
+    return isIsoDate(date) ? date : null;
+  };
+
+  if (s?.type === "fixed" && Array.isArray(s.fixed)) {
+    return asFixed(
+      s.fixed
+        .map((e: any) => ({ date: dayOrDate(e?.day, e?.nextWeek, e?.date), start: e?.start, end: e?.end }))
+        .filter((e: any): e is { date: string; start: unknown; end: unknown } => e.date !== null),
+    );
   }
+
   if (s?.type === "recurring" && s.recurring && s.recurring.weekDays?.length) {
-    return { type: "recurring", fixed: null, recurring: s.recurring };
+    const r = s.recurring;
+    const days = [...new Set(r.weekDays.map((w: any) => w.day))] as Weekday[];
+    const from = dayOrDate(r.startDay, r.startNextWeek, r.startDate) ?? today;
+    const startDate = firstOnOrAfter(from, days);
+    if (!startDate) return NO_SCHEDULE;
+    const endDate = isIsoDate(r.endDate) && r.endDate >= startDate ? r.endDate : null;
+    if (!req.recurringAllowed) {
+      const fixed = [];
+      for (let date = startDate; date <= (endDate ?? last) && date <= last; date = addDays(date, 1)) {
+        for (const w of r.weekDays) if (w.day === weekdayOf(date)) fixed.push({ date, start: w.start, end: w.end });
+      }
+      return asFixed(fixed);
+    }
+    return { type: "recurring", fixed: null, recurring: { startDate, endDate, weekDays: r.weekDays } };
   }
-  return { type: null, fixed: null, recurring: null };
+  return NO_SCHEDULE;
+}
+
+/** The outlet whose local day the schedule is read in: the first one chosen. */
+function scheduleToday(outletIds: string[], req: VoiceContentRequest): string {
+  const chosen = req.outlets.find((o) => o.id === outletIds[0]) ?? req.outlets[0];
+  return chosen.localDate;
 }
 
 export function normalizeDraft(raw: Draft, req: VoiceContentRequest): Draft {
@@ -147,7 +199,7 @@ export function normalizeDraft(raw: Draft, req: VoiceContentRequest): Draft {
   d.terms = blankToNull(d.terms);
   d.tags = normalizeTags(d.tags, req.maxTags);
   d.outletIds = [...new Set(d.outletIds as string[])];
-  d.schedule = normalizeSchedule(d.schedule);
+  d.schedule = resolveSchedule(d.schedule, scheduleToday(d.outletIds, req), req);
 
   if (req.contentType === "offer") {
     d.discountValue = VALUE_DISCOUNT_TYPES.has(d.discountType) ? numberString(d.discountValue) : null;
