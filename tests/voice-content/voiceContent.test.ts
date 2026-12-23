@@ -436,7 +436,10 @@ describe("schedule days", () => {
 
   it("reads days in the first chosen outlet's time zone", () => {
     const base = makeRequest();
-    const req = makeRequest({ outlets: [base.outlets[0], { ...base.outlets[1], localDate: "2026-10-24", localWeekday: "sat" }] });
+    const req = makeRequest({
+      text: "two drinks for 10 dollars tonight from 5 to 8",
+      outlets: [base.outlets[0], { ...base.outlets[1], localDate: "2026-10-24", localWeekday: "sat" }],
+    });
     const d = normalizeDraft(offerOutput({ outletIds: [MIDTOWN], schedule: { type: "fixed", fixed: [entry("today")], recurring: null } }).draft, req);
     assert.deepEqual(dates(d.schedule), ["2026-10-24"]);
   });
@@ -501,6 +504,55 @@ describe("said dates", () => {
     for (const text of ["$28 dec special", "February 30 special", "valid 28/12", "20% off 5 to 8 pm"]) {
       assert.deepEqual(extractSaidDates(text, T), [], text);
     }
+  });
+});
+
+describe("outlets named in the text", () => {
+  // The business from QA's screenshots: several outlets share a name.
+  const o = (n: number, name: string, address: string, city: string, timezone = "America/New_York") => ({
+    id: `6ac4ad21de8a588ba7a76a${String(n).padStart(2, "0")}`, name, address, city, timezone, localDate: "2026-12-23", localWeekday: "wed",
+  });
+  const OUTLETS = [
+    o(1, "Main Branch", "3470 McClure Bridge Road, Duluth, Georgia", "Duluth"),
+    o(2, "Flagship", "1920 Monroe Drive Northeast, Atlanta, Georgia", "Atlanta"),
+    o(3, "Flagship", "1397 Southland Vista Court Northeast, Atlanta, Georgia", "Atlanta"),
+    o(4, "HQ", "1904 Monroe Drive Northeast, Atlanta, Georgia", "Atlanta"),
+    o(5, "HQ", "Muzaffarnagar Thanabhawan Road, Muzaffarnagar, Uttar Pradesh", "Muzaffarnagar", "Asia/Kolkata"),
+    o(6, "HQ", "Midtown Atlanta Red Cross Blood 1955 Monroe Drive Northeast, Atlanta, Georgia", "Atlanta"),
+    o(7, "Hey", "Atlanta Marriott Marquis 265 Peachtree Center Avenue Northeast, Atlanta, Georgia", "Atlanta"),
+  ];
+  const ids = (...n: number[]) => n.map((k) => OUTLETS[k - 1].id);
+  const pick = (text: string, modelPicks: string[]) =>
+    normalizeDraft(offerOutput({ outletIds: modelPicks }).draft, makeRequest({ text, outlets: OUTLETS })).outletIds;
+
+  it("keeps only the outlets with the name said (QA: a Flagship came with HQ)", () => {
+    const text = "30% off all pizzas this Friday from 5 pm to 9 pm at HQ";
+    assert.deepEqual(pick(text, ids(2, 4, 5, 6)).sort(), ids(4, 5, 6).sort());
+    assert.deepEqual(pick(text, []).sort(), ids(4, 5, 6).sort());
+  });
+
+  it("narrows same-named outlets by the address said", () => {
+    assert.deepEqual(pick("20% off at HQ in Muzaffarnagar", ids(4, 5, 6)), ids(5));
+    assert.deepEqual(pick("20% off at HQ on Monroe Drive", ids(4, 5, 6)), ids(4, 5, 6).filter((id) => id !== ids(5)[0]));
+  });
+
+  it("keeps a model pick whose address was said next to a name", () => {
+    assert.deepEqual(pick("20% off at HQ in Muzaffarnagar and the Southland Vista place", ids(5, 3)), ids(5, 3));
+  });
+
+  it("needs the name used as a place", () => {
+    // "Hey" is an outlet here, but not in this greeting: the model's choice stands.
+    assert.deepEqual(pick("hey everyone 20% off pizza this friday", ids(1, 2, 4)), ids(1, 2, 4));
+    assert.deepEqual(pick("20% off pizza at Flagship only", ids(2)), ids(2, 3));
+  });
+
+  it("matches the eval's phrasings and leaves misheard names to the model", () => {
+    const req = (text: string, picks: string[]) => normalizeDraft(offerOutput({ outletIds: picks }).draft, makeRequest({ text })).outletIds;
+    assert.deepEqual(req("happy hour at our downtown location", [DOWNTOWN, MIDTOWN]), [DOWNTOWN]);
+    assert.deepEqual(req("2x1 en margaritas en Midtown", [DOWNTOWN, MIDTOWN]), [MIDTOWN]);
+    assert.deepEqual(req("free wings this weekend midtown only", [DOWNTOWN, MIDTOWN]), [MIDTOWN]);
+    assert.deepEqual(req("bogo burgers thursday at mid town", [MIDTOWN]), [MIDTOWN]);
+    assert.deepEqual(req("10 percent off at the peach tree street place", [DOWNTOWN, MIDTOWN]), [DOWNTOWN, MIDTOWN]);
   });
 });
 

@@ -12,7 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { addDays, DAY_REFS, DayRef, extractSaidDates, firstOnOrAfter, resolveDay, weekdayOf } from "./calendar.js";
-import { ContentType, VoiceContentRequest, Weekday } from "./request.js";
+import { ContentType, Outlet, VoiceContentRequest, Weekday } from "./request.js";
 import { ModelOutput } from "./schema.js";
 
 // Every field of every content type, so fields that don't apply go out as null.
@@ -131,6 +131,56 @@ function normalizeTags(tags: unknown, maxTags: number): string[] {
   return [...seen].slice(0, maxTags);
 }
 
+// ── Outlets named in the text ────────────────────────────────────────────────
+// "at HQ" came back with a Flagship outlet as well. When the text names an
+// outlet, the outlets with that name are the choice; the model's other picks
+// stay only when the text also mentions their address. Misheard names
+// ("mid town") and address-only mentions are left to the model.
+
+const NAME_BEFORE = "(?:at|in|from|for|our|en|del?|la|el|nuestr[oa])\\s+(?:the\\s+|our\\s+)?";
+const NAME_AFTER = "\\s+(?:location|branch|store|outlet|restaurant|shop|only|sucursal|local|tienda|solamente|nada\\s+m[aá]s)";
+// Address words too common to tell outlets apart.
+const COMMON_ADDRESS_WORDS = new Set([
+  "street", "road", "drive", "avenue", "lane", "boulevard", "court", "place", "plaza", "highway", "suite", "floor",
+  "north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest", "downtown", "center", "centre",
+]);
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const words = (s: string) => s.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+
+/** Outlets whose name the text uses as a place ("at HQ", "en Midtown", "our downtown location"). */
+export function outletsNamedIn(text: string, outlets: Outlet[]): Outlet[] {
+  return outlets.filter((o) => {
+    if (o.name.length < 2) return false;
+    const name = escapeRegExp(o.name).replace(/\s+/g, "\\s+");
+    return new RegExp(
+      `(?<![\\p{L}\\d])${NAME_BEFORE}${name}(?![\\p{L}\\d])|(?<![\\p{L}\\d])${name}${NAME_AFTER}(?![\\p{L}\\d])`,
+      "iu",
+    ).test(text);
+  });
+}
+
+/** How many distinctive address words of the outlet the text uses. */
+function addressScore(o: Outlet, said: Set<string>): number {
+  const own = new Set(words(`${o.address} ${o.city}`).filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !COMMON_ADDRESS_WORDS.has(w)));
+  return [...own].filter((w) => said.has(w)).length;
+}
+
+function chooseOutlets(modelIds: string[], req: VoiceContentRequest): string[] {
+  const named = outletsNamedIn(req.text, req.outlets);
+  if (!named.length) return modelIds;
+  const said = new Set(words(req.text));
+  // Several outlets share the name: narrow by address words when the text has any.
+  const best = Math.max(...named.map((o) => addressScore(o, said)));
+  const chosen = new Set(named.filter((o) => addressScore(o, said) === best).map((o) => o.id));
+  for (const id of modelIds) {
+    const o = req.outlets.find((x) => x.id === id);
+    if (o && !named.includes(o) && addressScore(o, said) > 0) chosen.add(id);
+  }
+  // Keep the model's order first: the first outlet sets the schedule's time zone.
+  return [...modelIds.filter((id) => chosen.has(id)), ...[...chosen].filter((id) => !modelIds.includes(id))];
+}
+
 // ── Schedule ─────────────────────────────────────────────────────────────────
 
 const NO_SCHEDULE = { type: null, fixed: null, recurring: null };
@@ -207,7 +257,7 @@ export function normalizeDraft(raw: Draft, req: VoiceContentRequest): Draft {
   d.description = dropClockTimes(blankToNull(d.description));
   d.terms = blankToNull(d.terms);
   d.tags = normalizeTags(d.tags, req.maxTags);
-  d.outletIds = [...new Set(d.outletIds as string[])];
+  d.outletIds = chooseOutlets([...new Set(d.outletIds as string[])], req);
   d.schedule = resolveSchedule(d.schedule, scheduleToday(d.outletIds, req), req);
 
   if (req.contentType === "offer") {
